@@ -1592,6 +1592,23 @@ def conference_candidates(today: dt.date, depth: int = 8):
         year, month = (year, 4) if month == 10 else (year - 1, 10)
 
 
+# How many days of readings the calendar must still hold, counting from today,
+# before a failed refetch is let pass quietly. A refetch runs twice a week and
+# writes two years ahead, so a calendar this short means refetches have been
+# failing for well over a year -- churchofjesuschrist.org has changed, not just
+# had a bad morning -- and the run should go red rather than keep rendering
+# from what is left until the page runs dry.
+MIN_RUNWAY_DAYS = 60
+
+
+def runway_days(days: dict, today: dt.date) -> int:
+    """How many days the calendar holds from `today` on, today included."""
+    ahead = [d for d in days if d >= today.isoformat()]
+    if not ahead:
+        return 0
+    return (dt.date.fromisoformat(max(ahead)) - today).days + 1
+
+
 def conference_due(today: dt.date, quoting: str) -> bool:
     """Whether a conference has closed that the calendar is not quoting yet.
 
@@ -2620,12 +2637,33 @@ def main() -> int:
                          "without fetching anything")
     ap.add_argument("--date", default=None,
                     help="render for this date instead of today (YYYY-MM-DD)")
+    ap.add_argument("--check-runway", action="store_true",
+                    help="fetch nothing; exit 0 if the calendar still holds at "
+                         f"least {MIN_RUNWAY_DAYS} days from today, 1 if not")
     ap.add_argument("--conference-due", action="store_true",
                     help="fetch nothing; exit 0 if a conference has closed that "
                          "the calendar is not quoting yet, 1 if not")
     args = ap.parse_args()
 
     as_of = dt.date.fromisoformat(args.date) if args.date else None
+
+    # Asked by the workflow when a refetch fails and the run falls back to the
+    # calendar it already has. See `MIN_RUNWAY_DAYS`.
+    if args.check_runway:
+        date = as_of or today_in(args.timezone)
+        if not OUT.exists():
+            print(f"error: no {OUT.relative_to(ROOT)} to fall back on",
+                  file=sys.stderr)
+            return 1
+        with open(OUT, encoding="utf-8") as fh:
+            left = runway_days(json.load(fh)["days"], date)
+        if left < MIN_RUNWAY_DAYS:
+            print(f"error: the calendar holds only {left} more days of readings "
+                  f"(under {MIN_RUNWAY_DAYS}); the refetch needs fixing",
+                  file=sys.stderr)
+            return 1
+        print(f"The calendar holds {left} more days of readings.")
+        return 0
 
     # Asked by the workflow's conference window before it refetches anything,
     # so that once the new conference is in, the window's remaining days cost

@@ -404,6 +404,25 @@ def _():
         builder.MONTH_DIR = real
 
 
+# ---------- how much calendar is left when a refetch fails ----------
+
+@case("runway counts today and every day after it",
+      (3, 1, 0, 0))
+def _():
+    days = {"2026-12-18": {}, "2026-12-19": {}, "2026-12-20": {}, "2026-12-21": {}}
+    return (builder.runway_days(days, dt.date(2026, 12, 19)),
+            builder.runway_days(days, dt.date(2026, 12, 21)),
+            builder.runway_days(days, dt.date(2026, 12, 22)),
+            builder.runway_days({}, dt.date(2026, 12, 19)))
+
+
+@case("a two-year calendar is far above the runway floor", True)
+def _():
+    start = dt.date(2026, 11, 11)
+    days = {(start + dt.timedelta(n)).isoformat(): {} for n in range(730)}
+    return builder.runway_days(days, dt.date(2026, 12, 20)) >= builder.MIN_RUNWAY_DAYS
+
+
 def run() -> int:
     failures = []
     for label, fn, want in CASES:
