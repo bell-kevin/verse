@@ -166,8 +166,29 @@ jobs:
       # The refetch runs only when the step above says so. Every other run just
       # re-renders today's page from the calendar already in the repository.
       - name: Refetch readings calendar
+        id: refetch
         if: steps.plan.outputs.refetch == 'true'
+        continue-on-error: true
         run: python tools/build_daily.py --days 730
+
+      # churchofjesuschrist.org sometimes turns the refetch away for a morning:
+      # on 2026-12-15 and 2026-12-17 every conference came back "not published
+      # yet" and the build stopped with "could not build the required pools",
+      # which skipped the page and the deploy for that run. The calendar in the
+      # repository already runs two years ahead, so a failed refetch costs
+      # nothing that cannot wait for the next one: put back anything it left
+      # half-written, move the page on from the calendar we have, and leave a
+      # warning on the run. The run still goes red if the calendar has run
+      # short, because then the refetch has been failing for a long time and
+      # needs fixing -- see MIN_RUNWAY_DAYS in tools/build_daily.py.
+      - name: Fall back to the calendar we have
+        if: steps.plan.outputs.refetch == 'true' && steps.refetch.outcome == 'failure'
+        run: |
+          echo "::warning title=Refetch failed::The refetch from churchofjesuschrist.org failed, so today's page was rendered from the calendar already in the repository. The next scheduled refetch tries again."
+          git checkout -- data index.html assets/speakers
+          git clean -fdq -- data assets/speakers
+          python tools/build_daily.py --check-runway
+          python tools/build_daily.py --render-only
 
       - name: Render today's page
         if: steps.plan.outputs.refetch != 'true'

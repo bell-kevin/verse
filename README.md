@@ -723,6 +723,17 @@ tracked or sent anywhere, and the only thing stored is a theme choice, in your
 own browser, and only if you make one. If the Church's site changes shape, a
 page view is unaffected; only a rebuild would notice.
 
+### When a refetch fails
+
+The calendar in `data/daily.json` runs two years ahead, so a refetch that fails
+costs nothing that cannot wait for the next one. When `churchofjesuschrist.org`
+turns the refetch away, the workflow puts back anything it left half-written,
+renders today's page from the calendar it already has, and leaves a warning on
+the run instead of failing it. The run only goes red if the calendar holds fewer
+than 60 days from today (`MIN_RUNWAY_DAYS`), because by then refetches have been
+failing for a long time and need fixing. `python tools/build_daily.py
+--check-runway` asks the same question by hand.
+
 ## Light and dark
 
 The page follows your system's light or dark setting on its own, as it always
