@@ -6,8 +6,9 @@ reader ruled on. This one holds the plumbing around those rules to cases in
 code: what a week's title says about its dates and its chapters, which day of
 the Book of Mormon calendar lands on which verse, which manual and which
 conference a date reaches for, when a new conference is due, which of a
-conference's links are talks, how many quotes a talk gives and how they are
-spaced, how a passage is cited and linked.
+conference's links are talks, what is read off a page of the Church's site and
+what is made of an answer that is not one, how many quotes a talk gives and how
+they are spaced, how a passage is cited and linked.
 
 None of it is hard, and all of it is the kind of thing that is right until
 somebody touches it. The day index in `bom_for` is the plainest example: the
@@ -308,6 +309,124 @@ def _():
     return builder.talk_uris_in(body, 2026, 10)
 
 
+# ---------- a page of the Church's site ----------
+
+# Cut down from Joseph Smith--History 1 as the site served it in December 2026:
+# the furniture round the article, the text again inside a script, an element
+# emptied of the space it held, and the footnotes.
+CHAPTER = (
+    '<html><head><title>Close</title>'
+    '<meta property="og:title" content="Joseph Smith—History 1"/>'
+    '<meta content="https://x.org/imgs/ab/full/%211200%2C/0/default" property="og:image"/>'
+    '</head><body><div data-uri="/scriptures/pgp/js-h/1">'
+    '<article class="classic-scripture" data-uri="/scriptures/pgp/js-h/1" lang="en">'
+    '<div class="body-block"><p class="verse" data-aid="1" id="p17">'
+    '<span class="verse-number">17 </span><em>This is My </em>'
+    '<a class="study-note-ref" href="#note17_f"><sup class="marker" data-value="f" '
+    'aria-label="f"></sup><em>Beloved</em></a><em></em>'
+    '<a class="study-note-ref" href="#note17_g"><sup class="marker" data-value="g" '
+    'aria-label="g"></sup><em>Son</em></a><em>. Hear Him!</em></p></div>'
+    '<footer class="oXBNMG_wrapper inlineFootnotes"><p class="verse" id="p99">'
+    '<a href="/study/scriptures/nt/matt/3?lang=eng&amp;id=p17#p17">Matt. 3:17</a></p>'
+    '</footer></article></div>'
+    '<script>push("<p class="verse" id="p18">again</p></article>")</script></body></html>')
+
+
+@case("a chapter is read without its footnotes, or the copy in its scripts",
+      {17: "This is My Beloved Son. Hear Him!"})
+def _():
+    return builder.parse_verses(builder.read_page(CHAPTER)["content"]["body"])
+
+
+@case("a page's address, title and picture",
+      ("/scriptures/pgp/js-h/1", "Joseph Smith—History 1",
+       "https://x.org/imgs/ab/full/%211200%2C/0/default"))
+def _():
+    page = builder.read_page(CHAPTER)
+    return page["uri"], page["meta"]["title"], page["meta"]["ogTagImageUrl"]
+
+
+@case("an index is read to its end, past the articles it lists",
+      ("/general-conference/2026/10", ["/general-conference/2026/10/12gong",
+                                       "/general-conference/2026/10/13runia"]))
+def _():
+    tile = ('<article class="list-tile"><a href="/study/general-conference/2026/10/{}'
+            '?lang=eng"></a></article>')
+    page = builder.read_page(
+        '<meta property="og:title" content="October 2026 general conference"/>'
+        '<article class="" data-uri="/general-conference/2026/10/_manifest">'
+        + tile.format("12gong") + tile.format("13runia") + '</article>')
+    return page["uri"], builder.talk_uris_in(page["content"]["body"], 2026, 10)
+
+
+@case("a page that is not a study page is not read as one", None)
+def _():
+    return builder.read_page("<html><title>Just a moment</title><p>Checking</p></html>")
+
+
+def _fetching(answers, uris):
+    """What `fetch` makes of each address when the site gives these answers: a
+    status, or the text of a page."""
+    import email.message
+    import io
+    import tempfile
+    import urllib.error
+    asked = []
+
+    class Answer(io.BytesIO):
+        headers = email.message.Message()
+
+    def urlopen(req, timeout=None):
+        asked.append(req.full_url)
+        answer = answers[len(asked) - 1]
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(req.full_url, answer, "", None, None)
+        return Answer(answer.encode("utf-8"))
+
+    real = builder.urllib.request.urlopen, builder.time.sleep, builder.CACHE
+    out = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            builder.urllib.request.urlopen, builder.time.sleep = urlopen, lambda _: None
+            builder.CACHE = Path(tmp)
+            for uri in uris:
+                try:
+                    page = builder.fetch(uri)
+                    out.append(page and page["uri"])
+                except builder.FetchError:
+                    out.append("failed")
+    finally:
+        builder.urllib.request.urlopen, builder.time.sleep, builder.CACHE = real
+        builder._refused.clear()
+    return out, len(asked)
+
+
+@case("a page not published yet is waited for, not failed on", ([None, None], 2))
+def _():
+    return _fetching([404, 401], ["/general-conference/2027/04", "/manual/next"])
+
+
+@case("a site having a bad moment is asked again", (["/scriptures/pgp/js-h/1"], 3))
+def _():
+    return _fetching([503, 429, CHAPTER], ["/scriptures/pgp/js-h/1"])
+
+
+@case("a site that refuses is not asked again", (["failed", "failed"], 1))
+def _():
+    return _fetching([403], ["/scriptures/pgp/js-h/1", "/scriptures/pgp/js-m/1"])
+
+
+@case("another page's text is never taken for the one asked for", (["failed"], 1))
+def _():
+    return _fetching([CHAPTER], ["/scriptures/pgp/js-m/1"])
+
+
+@case("a page laid out some new way is a failure, not a page with nothing on it",
+      (["failed"], 1))
+def _():
+    return _fetching(["<html><body>Something new</body></html>"], ["/scriptures/pgp/js-h/1"])
+
+
 # ---------- rendering ----------
 
 @case("the date as the masthead prints it", "Monday, August 31, 2026")
@@ -421,6 +540,35 @@ def _():
     start = dt.date(2026, 11, 11)
     days = {(start + dt.timedelta(n)).isoformat(): {} for n in range(730)}
     return builder.runway_days(days, dt.date(2026, 12, 20)) >= builder.MIN_RUNWAY_DAYS
+
+
+# ---------- a build that comes out with less than it went in with ----------
+
+def _day(session, cfm=True):
+    return {"quote": {"session": session}} | ({"cfm": {}} if cfm else {})
+
+
+@case("a new conference and a new manual are no loss", [])
+def _():
+    return builder.lost_ground(
+        {"2027-04-08": _day("October 2026"), "2027-12-28": _day("October 2026", cfm=False)},
+        {"2027-04-08": _day("April 2027"), "2027-12-28": _day("April 2027")})
+
+
+@case("a build that drops a week or falls back a conference is caught",
+      ["the Come, Follow Me verse on 2 days, 2026-12-28 to 2026-12-29",
+       "the October 2026 conference, for April 2026"])
+def _():
+    dates = ["2026-12-27", "2026-12-28", "2026-12-29"]
+    return builder.lost_ground(
+        {d: _day("October 2026") for d in dates},
+        {d: _day("April 2026", cfm=d == "2026-12-27") for d in dates})
+
+
+@case("only the days both calendars cover are compared", [])
+def _():
+    return builder.lost_ground({"2026-11-11": _day("October 2026")},
+                               {"2026-12-25": _day("April 2026", cfm=False)})
 
 
 def run() -> int:

@@ -25,7 +25,7 @@ paragraph's id and the verdict, leave "text" out, and run:
 
     python tools/test_quotes.py --refresh
 
-which fills it in from the study API, through the same fetch and the same
+which fills it in from the Church's site, through the same fetch and the same
 parser the builder uses. To confirm the committed text is still what the Church
 publishes, run:
 
@@ -62,7 +62,7 @@ def save(data: dict) -> None:
 
 
 def published(case: dict) -> str | None:
-    """The paragraph as the study API gives it, through the builder's parser."""
+    """The paragraph as the Church's site gives it, through the builder's parser."""
     talk = builder.fetch(case["uri"])
     if not talk:
         return None
@@ -91,7 +91,7 @@ def run(data: dict) -> int:
 
 
 def refresh(data: dict, verify_only: bool) -> int:
-    """Refill (or check) each case's text from the study API."""
+    """Refill (or check) each case's text from the Church's site."""
     problems = 0
     for case in data["cases"]:
         text = published(case)
@@ -122,11 +122,11 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--refresh", action="store_true",
-                       help="refill every case's text from the study API and "
+                       help="refill every case's text from the Church's site and "
                             "rewrite quote_cases.json")
     group.add_argument("--verify", action="store_true",
                        help="check the committed text still matches what the "
-                            "study API publishes, without rewriting anything")
+                            "Church's site publishes, without rewriting anything")
     args = ap.parse_args()
 
     data = load()

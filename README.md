@@ -67,16 +67,16 @@ should not have to sign in to get it either.
 | `.github/workflows/deploy.yml` | The scheduled builds and the Pages deployment. |
 | `.github/workflows/midnight.yml` | Waits for midnight in Denver, then asks `deploy.yml` for the new day's page. |
 | `.github/dependabot.yml` | Opens a pull request when one of the workflow's actions has a new major. |
-| `.cache/` | Memoised API responses. Not served, not committed; safe to delete. |
+| `.cache/` | Memoised pages of the Church's site. Not served, not committed; safe to delete. |
 
 The whole builder is one standard-library Python file, so CI installs nothing.
 
 ## How the readings are chosen
 
-`tools/build_daily.py` reads three public sources through the study API, decides
-what each day of the next two years should show, and writes the result to
-`data/daily.json`. The page is then rendered from that calendar with the current
-day's readings already in the markup.
+`tools/build_daily.py` reads three public sources from the Church's own study
+pages, decides what each day of the next two years should show, and writes the
+result to `data/daily.json`. The page is then rendered from that calendar with
+the current day's readings already in the markup.
 
 The problem each card solves is the same one: **most verses and most paragraphs
 do not stand on their own.** A verse of a genealogy, or a paragraph that begins
@@ -721,18 +721,50 @@ hidden, and the rest of the card is unchanged.
 **The page never contacts `churchofjesuschrist.org` at runtime.** Nothing is
 tracked or sent anywhere, and the only thing stored is a theme choice, in your
 own browser, and only if you make one. If the Church's site changes shape, a
-page view is unaffected; only a rebuild would notice.
+page view is unaffected; only a rebuild would notice, and it says so in red (see
+[below](#when-a-refetch-fails)).
+
+### Reading the Church's pages
+
+The builder reads the ordinary study pages, the ones a reader opens. It used to
+ask the study API behind them for the same text as JSON, until the Church
+rebuilt Gospel Library in December 2026 and that address was gone. The pages
+hold everything the API did, and `read_page` in `tools/build_daily.py` is the
+one place that knows how they are laid out: which part is the text, and that the
+footnotes, and the second copy of the page inside its scripts, are not. It also
+puts back a space the new pages can lose between two words that each carry a
+footnote: Joseph Smith—History 1:17 now reads *This is My BelovedSon* on the
+site.
+
+An answer that is not the page asked for is never taken for one that is:
+
+| The site answers | The builder takes it to mean |
+| --- | --- |
+| 404, or 401 | Not published yet. It is asked for again at the next refetch. |
+| 403 | The site refuses. Nothing more is asked for, and the refetch fails. |
+| Anything else that is not a page | Tried four times, further apart each time; then the refetch fails. |
+| A page for another address, or laid out some new way | The site has changed, and the refetch fails. |
+
+A refetch also fails rather than write a calendar with less in it than the one
+it would replace, such as a week that has lost its Come, Follow Me verses or an
+older conference than the one being quoted. It fails if any chapter of the Book
+of Mormon is missing too, since one missing chapter moves the verse on every
+ordinary day.
 
 ### When a refetch fails
 
-The calendar in `data/daily.json` runs two years ahead, so a refetch that fails
-costs nothing that cannot wait for the next one. When `churchofjesuschrist.org`
-turns the refetch away, the workflow puts back anything it left half-written,
-renders today's page from the calendar it already has, and leaves a warning on
-the run instead of failing it. The run only goes red if the calendar holds fewer
-than 60 days from today (`MIN_RUNWAY_DAYS`), because by then refetches have been
-failing for a long time and need fixing. `python tools/build_daily.py
---check-runway` asks the same question by hand.
+**The page still goes out, and then the run turns red.** The calendar in
+`data/daily.json` runs two years ahead, so a refetch that fails costs a reader
+nothing that cannot wait for the next one. The workflow puts back anything it
+left half-written, renders today's page from the calendar it already has, and
+deploys it. Only then does a last job, `refetched`, fail with the reason, so the
+list of runs shows a red mark for every refetch that did not work and nobody has
+to open a green one to find out.
+
+The page itself is stopped only if the calendar holds fewer than 60 days from
+today (`MIN_RUNWAY_DAYS`), because by then refetches have been failing for well
+over a year. `python tools/build_daily.py --check-runway` asks the same question
+by hand.
 
 ## Light and dark
 
@@ -1042,10 +1074,10 @@ built or deployed.
 was, and a 2 Nephi 2:7 missing its closing clause passed a test that the verse
 as published fails: the rule was wrong, the test agreed with it, and only a
 sweep of the whole book caught it. To add a case, write the reference and the
-verdict and let the API supply the words:
+verdict and let the site supply the words:
 
 ```sh
-python tools/test_readings.py --refresh  # fill in every case's text from the study API
+python tools/test_readings.py --refresh  # fill in every case's text from the Church's site
 python tools/test_readings.py --verify   # confirm the committed text is still what is published
 ```
 
@@ -1061,7 +1093,7 @@ python tools/test_quotes.py              # no network, no cache needed
 The same thing for the General Conference card, and held to the same
 discipline. `tools/quote_cases.json` holds conference paragraphs that have been
 ruled on either way, and `--refresh` and `--verify` fill in and check their text
-from the study API exactly as the readings cases do — a paragraph is named by
+from the Church's site exactly as the readings cases do — a paragraph is named by
 its talk's URI and its own id, which is the `id=` already in the link every
 quote card builds.
 
@@ -1120,11 +1152,12 @@ The plumbing around the rules above, held to cases in code rather than to
 verses: what a week's title says about its dates and its chapters, which day of
 the Book of Mormon calendar lands on which verse, which manual and which
 conference a date reaches for, when a new conference is due, which of a
-conference's links are talks, how many quotes a talk gives and how they are
-spaced, how a passage is cited and linked. None of it is hard, and all of it is
-the kind of thing that is right until somebody touches it — the ordinary-day
-index in `bom_for` is one subtraction away from skipping a verse every
-fortnight, and nothing else would notice for a year.
+conference's links are talks, what is read off a page of the Church's site and
+what is made of an answer that is not one, how many quotes a talk gives and how
+they are spaced, how a passage is cited and linked. None of it is hard, and all
+of it is the kind of thing that is right until somebody touches it — the
+ordinary-day index in `bom_for` is one subtraction away from skipping a verse
+every fortnight, and nothing else would notice for a year.
 
 ## Licensing, and what the licence does not cover
 
