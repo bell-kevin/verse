@@ -82,6 +82,10 @@ jobs:
     permissions:
       contents: write
       pages: read
+    # How the refetch went and, if it failed, why: read by the last job here.
+    outputs:
+      refetch: ${{ steps.refetch.outcome }}
+      why: ${{ steps.fallback.outputs.why }}
     steps:
       - uses: actions/checkout@v7
 
@@ -169,22 +173,28 @@ jobs:
         id: refetch
         if: steps.plan.outputs.refetch == 'true'
         continue-on-error: true
-        run: python tools/build_daily.py --days 730
+        # The links are checked here, as part of the refetch, because this is
+        # the only run that writes any: the check before the build can only ever
+        # audit the calendar of the run before it, which is how a fortnight of
+        # clipped links went out green. A calendar that fails it is not used.
+        run: |
+          set -o pipefail
+          python -u tools/build_daily.py --days 730 2>&1 | tee refetch.log
+          python tools/test_links.py
 
-      # churchofjesuschrist.org sometimes turns the refetch away for a morning:
-      # on 2026-12-15 and 2026-12-17 every conference came back "not published
-      # yet" and the build stopped with "could not build the required pools",
-      # which skipped the page and the deploy for that run. The calendar in the
-      # repository already runs two years ahead, so a failed refetch costs
-      # nothing that cannot wait for the next one: put back anything it left
-      # half-written, move the page on from the calendar we have, and leave a
-      # warning on the run. The run still goes red if the calendar has run
-      # short, because then the refetch has been failing for a long time and
-      # needs fixing -- see MIN_RUNWAY_DAYS in tools/build_daily.py.
+      # The calendar in the repository already runs two years ahead, so a failed
+      # refetch costs a reader nothing that cannot wait for the next one: put
+      # back anything it left half-written, and move the page on from the
+      # calendar we have. The run still goes red, but in a job of its own once
+      # the page is out -- see "refetched" at the end of this file. This step
+      # fails, and stops the page too, only if the calendar has run short; see
+      # MIN_RUNWAY_DAYS in tools/build_daily.py.
       - name: Fall back to the calendar we have
+        id: fallback
         if: steps.plan.outputs.refetch == 'true' && steps.refetch.outcome == 'failure'
         run: |
-          echo "::warning title=Refetch failed::The refetch from churchofjesuschrist.org failed, so today's page was rendered from the calendar already in the repository. The next scheduled refetch tries again."
+          why=$(grep -m1 '^error: ' refetch.log || echo "see the step \"Refetch readings calendar\"")
+          echo "why=${why#error: }" >> "$GITHUB_OUTPUT"
           git checkout -- data index.html assets/speakers
           git clean -fdq -- data assets/speakers
           python tools/build_daily.py --check-runway
@@ -193,14 +203,6 @@ jobs:
       - name: Render today's page
         if: steps.plan.outputs.refetch != 'true'
         run: python tools/build_daily.py --render-only
-
-      # The run above is the only one that writes links, so the calendar it
-      # wrote is checked before it is committed or served -- the run before the
-      # build could only ever audit the calendar of the run before it, which is
-      # how a fortnight of clipped links went out green.
-      - name: Check where the rebuilt links land
-        if: steps.plan.outputs.refetch == 'true'
-        run: python tools/test_links.py
 
       # Bookkeeping only: the deploy below uses the working tree either way, so
       # losing a push race must not cost us the deployment.
@@ -246,3 +248,21 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  # A failed refetch turns the run red here, after the page has gone out, so it
+  # is seen and still costs a reader nothing. It used to leave a warning on a
+  # green run, and in December 2026, with the Church's site rebuilt and the
+  # address the builder asked gone from it, nothing on the list of runs showed
+  # that the refetch had stopped working.
+  refetched:
+    needs: [build, deploy]
+    if: ${{ !cancelled() && needs.build.outputs.refetch == 'failure' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Say that the refetch failed
+        env:
+          WHY: ${{ needs.build.outputs.why }}
+        run: |
+          echo "::error title=Refetch failed::$WHY. Today's page went out from the calendar already in the repository, and the next scheduled refetch tries again."
+          exit 1

@@ -1,5 +1,7 @@
-# Cached study-API responses used by tools/build_daily.py
+# Cached pages of the Church's site used by tools/build_daily.py, and the log
+# the workflow keeps of a refetch
 .cache/
+refetch.log
 
 # Python
 __pycache__/

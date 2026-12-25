@@ -41,7 +41,11 @@ OUT = ROOT / "data" / "daily.json"
 MONTH_DIR = ROOT / "data" / "months"
 SPEAKERS = ROOT / "assets" / "speakers"
 
-API = "https://www.churchofjesuschrist.org/study/api/v3/language-pages/type/content"
+# The study pages themselves, as a reader is served them. Until December 2026 the
+# builder asked the study API for the same text as JSON; the Church's rebuilt
+# Gospel Library retired that address, and its ordinary pages carry everything
+# the JSON did. See `read_page`.
+STUDY = "https://www.churchofjesuschrist.org/study"
 UA = "Mozilla/5.0 (compatible; no-login-daily-verse/1.0; static site builder)"
 
 # Daily picks are indexed from this fixed date, so a given day always resolves
@@ -342,8 +346,79 @@ def mastery_covering(path: str, verse: int) -> tuple[str, list[int]] | None:
 # fetching
 # --------------------------------------------------------------------------
 
-def fetch(uri: str, retries: int = 3) -> dict | None:
-    """GET a study-API page as JSON, memoised on disk."""
+class FetchError(Exception):
+    """A page the build needs did not come back as one it can use.
+
+    Nothing catches this but the last lines of this file, which stop there and
+    leave the calendar already in the repository alone. A calendar is only worth replacing with a
+    whole one: a single chapter missing from the Book of Mormon pool moves the
+    verse on every ordinary day after it, and a week missing from the manual is
+    a week with no Come, Follow Me card.
+    """
+
+
+def meta_content(markup: str, name: str) -> str | None:
+    """What a page's <meta property="..."> says, whichever way round it is
+    written."""
+    for tag in re.findall(r"<meta\b[^>]*>", markup):
+        if re.search(rf'\bproperty="{re.escape(name)}"', tag):
+            content = re.search(r'\bcontent="([^"]*)"', tag)
+            return html.unescape(content.group(1)) if content else None
+    return None
+
+
+def read_page(markup: str) -> dict | None:
+    """The part of a study page the builder reads: its address, title, picture
+    and text. None for a page that is not laid out as a study page.
+
+    The shape is the one the study API used to answer in, so the chapters
+    cached from it are still good and nothing past here knows the difference.
+
+    A page is one <article> naming the address it is for, inside the site's own
+    furniture. The scripts go first, because the page carries its text a second
+    time inside them. The footnotes at the end go too: the API kept them apart
+    from the body, and a week's footnotes cite scriptures its lesson does not
+    assign.
+    """
+    markup = re.sub(r"<(script|style|noscript)\b.*?</\1>", "", markup, flags=re.S)
+    opening = re.search(r'<article\b[^>]*\bdata-uri="([^"]*)"[^>]*>', markup)
+    title = meta_content(markup, "og:title")
+    if not opening or not title:
+        return None
+    body = markup[opening.end():]
+    # The last one, because an index sets each talk or week it lists as an
+    # article of its own inside the page's.
+    body = body[:body.rfind("</article>")]
+    body = re.split(r'<footer\b[^>]*\bclass="[^"]*notes\b', body,
+                    maxsplit=1, flags=re.I)[0]
+    # An element holding nothing but a space comes out of the new pages empty,
+    # and the words either side of it run together: "This is My Beloved Son" in
+    # Joseph Smith--History 1:17 has one between two footnoted words, and reads
+    # "BelovedSon". The API kept the space, so it is put back.
+    body = re.sub(r"<(em|i|b|strong|cite|small)></\1>", " ", body)
+    # An index's own address is given with the name of its file on the end.
+    return {"uri": opening.group(1).removesuffix("/_manifest"),
+            "meta": {"title": title, "ogTagImageUrl": meta_content(markup, "og:image")},
+            "content": {"body": body}}
+
+
+# Set by the first page the site refuses, and never unset: a site that has said
+# no is not asked for the other thousand.
+_refused: list[str] = []
+
+
+def fetch(uri: str, retries: int = 4) -> dict | None:
+    """GET a study page, memoised on disk. None when it is not published.
+
+    Two answers mean "not published", and only those two return None: 404, no
+    such page, and 401, a page that exists but is not public yet -- a manual is
+    staged behind auth for months before it goes up. Neither improves on a
+    retry, and both are how a new conference or manual is waited for.
+
+    Everything else that is not the page raises FetchError. It is what tells a
+    conference that is not up yet from a site that has changed. For a fortnight
+    in December 2026 the two read the same, and no refetch worked.
+    """
     key = re.sub(r"[^a-zA-Z0-9]+", "_", uri).strip("_") + ".json.gz"
     path = CACHE / key
     if path.exists():
@@ -353,41 +428,54 @@ def fetch(uri: str, retries: int = 3) -> dict | None:
         except (OSError, ValueError):
             path.unlink(missing_ok=True)
 
-    url = f"{API}?{urllib.parse.urlencode({'lang': 'eng', 'uri': uri})}"
+    req = urllib.request.Request(f"{STUDY}{uri}?lang=eng", headers={
+        "User-Agent": UA, "Accept": "text/html", "Accept-Encoding": "gzip"})
     for attempt in range(retries):
+        if _refused:
+            raise FetchError(_refused[0])
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA,
-                                                       "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=45) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            CACHE.mkdir(parents=True, exist_ok=True)
-            with gzip.open(path, "wt", encoding="utf-8") as fh:
-                json.dump(data, fh)
-            time.sleep(0.25)  # be a polite client
-            return data
-        except (OSError, http.client.HTTPException, ValueError) as err:
+                raw = resp.read()
+                if resp.headers.get("Content-Encoding") == "gzip":
+                    raw = gzip.decompress(raw)
+            break
+        except (OSError, EOFError, http.client.HTTPException) as err:
             # OSError is the whole family: URLError and TimeoutError are both
             # subclasses, and so are the ConnectionResetError and friends that
             # the *read* half of a request raises rather than the open. Those,
             # and http.client's IncompleteRead, are what an earlier, narrower
             # clause let through -- and with the pool below, one of them took
             # down a 1,100-request build rather than costing one retry.
-            #
-            # 404 means no such page. 401/403 means the page exists but is not
-            # public yet -- a manual is staged behind auth for months before it
-            # is published. Neither answer improves on a retry.
-            if isinstance(err, urllib.error.HTTPError) and err.code in (401, 403, 404):
+            code = err.code if isinstance(err, urllib.error.HTTPError) else None
+            if code in (401, 404):
                 return None
+            if code == 403:
+                _refused.append(f"the site refused {uri} (403); nothing more was asked for")
+                raise FetchError(_refused[0]) from err
             if attempt == retries - 1:
-                print(f"  ! giving up on {uri}: {err}", file=sys.stderr)
-                return None
-            time.sleep(1.5 * (attempt + 1))
-    return None
+                raise FetchError(f"gave up on {uri} after {retries} tries: {err}") from err
+            time.sleep(2 * 2 ** attempt)
+
+    data = read_page(raw.decode("utf-8", "replace"))
+    if not data or data["uri"] != uri:
+        raise FetchError(
+            f"{uri} came back as "
+            + (f"the page for {data['uri']}" if data else "something other than a study page")
+            + "; the site's layout has probably changed (see read_page)")
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    time.sleep(0.25)  # be a polite client
+    return data
 
 
 def fetch_many(uris: list[str], workers: int = 6) -> dict[str, dict | None]:
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return dict(zip(uris, pool.map(fetch, uris)))
+        try:
+            return dict(zip(uris, pool.map(fetch, uris)))
+        except FetchError:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
 
 
 # --------------------------------------------------------------------------
@@ -541,6 +629,11 @@ def build_bom_pool() -> list[dict]:
             for ch in range(1, chapters + 1)]
     print(f"Book of Mormon: fetching {len(uris)} chapters ...")
     pages = fetch_many(uris)
+    missing = [uri for uri, page in pages.items() if not page]
+    if missing:
+        raise FetchError(f"{len(missing)} of the {len(uris)} chapters came back as not "
+                         f"published, {missing[0]} first; they have been up for years, "
+                         f"so it is the address that has changed (see STUDY)")
 
     # Verses spoken for by a mastery passage are left out of the ordinary pool,
     # so one is never shown alone a few days after being shown in its passage.
@@ -550,9 +643,7 @@ def build_bom_pool() -> list[dict]:
     pool: list[dict] = []
     for slug, name, chapters in BOM_BOOKS:
         for ch in range(1, chapters + 1):
-            page = pages.get(f"/scriptures/bofm/{slug}/{ch}")
-            if not page:
-                continue
+            page = pages[f"/scriptures/bofm/{slug}/{ch}"]
             parsed = parse_verses(page["content"]["body"])
             for num, text in sorted(parsed.items()):
                 if is_quotable_verse(text) and (f"bofm/{slug}/{ch}", num) not in spoken_for:
@@ -1593,11 +1684,12 @@ def conference_candidates(today: dt.date, depth: int = 8):
 
 
 # How many days of readings the calendar must still hold, counting from today,
-# before a failed refetch is let pass quietly. A refetch runs twice a week and
-# writes two years ahead, so a calendar this short means refetches have been
-# failing for well over a year -- churchofjesuschrist.org has changed, not just
-# had a bad morning -- and the run should go red rather than keep rendering
-# from what is left until the page runs dry.
+# before a failed refetch stops the page as well. A failed one always turns its
+# run red, but the page is still rendered and deployed from the calendar already
+# here -- see "Fall back to the calendar we have" in
+# .github/workflows/deploy.yml. A refetch runs twice a week and writes two years
+# ahead, so a calendar this short means that red has gone unread for well over a
+# year, and stopping is the only louder thing left to do before it runs dry.
 MIN_RUNWAY_DAYS = 60
 
 
@@ -1607,6 +1699,36 @@ def runway_days(days: dict, today: dt.date) -> int:
     if not ahead:
         return 0
     return (dt.date.fromisoformat(max(ahead)) - today).days + 1
+
+
+def session_key(session: str) -> tuple[int, int]:
+    """"October 2026" -> (2026, 10), which sorts."""
+    month, year = session.split()
+    return int(year), MONTHS[month]
+
+
+def lost_ground(had: dict[str, dict], days: dict[str, dict]) -> list[str]:
+    """What the calendar in the repository holds that a new build has lost.
+
+    Read over the days both of them cover. Nothing published is ever expected
+    to come down, so a date that had a Come, Follow Me verse and now has none,
+    or a calendar gone back to an older conference, is a page that was misread
+    and not a change of plan. `main` refuses to write such a calendar.
+    """
+    shared = sorted(set(had) & set(days))
+    lost = []
+    dark = [d for d in shared if "cfm" in had[d] and "cfm" not in days[d]]
+    if dark:
+        lost.append(f"the Come, Follow Me verse on {len(dark)} days, "
+                    f"{dark[0]} to {dark[-1]}")
+    quoted = [(had[d]["quote"]["session"], days[d]["quote"]["session"]) for d in shared
+              if had[d].get("quote") and days[d].get("quote")]
+    if quoted:
+        was = max((a for a, _ in quoted), key=session_key)
+        now = max((b for _, b in quoted), key=session_key)
+        if session_key(now) < session_key(was):
+            lost.append(f"the {was} conference, for {now}")
+    return lost
 
 
 def conference_due(today: dt.date, quoting: str) -> bool:
@@ -1680,6 +1802,10 @@ def resolve_conferences(count: int, today: dt.date | None = None
                   f"falling back")
             continue
         chosen.append((year, month, uris))
+    if not chosen:
+        raise FetchError("not one of the last eight conferences came back, and seven "
+                         "of them have been up for months at least; it is the site "
+                         "that has changed (see STUDY and read_page)")
     return chosen
 
 
@@ -2256,6 +2382,7 @@ def build_quote_pool(count: int = 1) -> list[dict]:
     for year, month, talk_uris in sessions:
         print(f"General Conference {year}-{month:02d}: fetching {len(talk_uris)} talks ...")
         talks = fetch_many(talk_uris)
+        signed = 0
 
         # Held aside so the photos can be fetched for the talks that actually
         # contributed a quote -- a talk whose every paragraph was filtered out
@@ -2275,6 +2402,7 @@ def build_quote_pool(count: int = 1) -> list[dict]:
             if not speaker:
                 continue
             role_text = clean(role.group(1)) if role else ""
+            signed += bool(role_text)
             if is_business(title, speaker, role_text):
                 skipped.append(title)
                 continue
@@ -2314,6 +2442,13 @@ def build_quote_pool(count: int = 1) -> list[dict]:
 
             for quote in take_quotes(candidates, at_length, QUOTA[rank]):
                 found.append((uri, quote))
+
+        # Who gave a talk and what they hold decide how it is quoted, so a
+        # conference whose talks mostly do not say has not been read right.
+        if signed < len(talk_uris) / 2:
+            raise FetchError(f"only {signed} of the {len(talk_uris)} talks of "
+                             f"{year}-{month:02d} say who gave them; the site's layout "
+                             f"has probably changed (see build_quote_pool)")
 
         quoted = {uri: talks[uri] for uri, _ in found}
         print(f"General Conference {year}-{month:02d}: "
@@ -2752,6 +2887,15 @@ def main() -> int:
                 break
         days[date.isoformat()] = entry
 
+    # A pinned manual is a test, and leaves the other years out on purpose.
+    if OUT.exists() and not args.manual:
+        with open(OUT, encoding="utf-8") as fh:
+            lost = lost_ground(json.load(fh)["days"], days)
+        if lost:
+            print(f"error: this build would lose {' and '.join(lost)}; keeping the "
+                  f"calendar already in {OUT.relative_to(ROOT)}", file=sys.stderr)
+            return 1
+
     dropped = prune_portraits(days)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -2789,4 +2933,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except FetchError as err:
+        print(f"error: {err}", file=sys.stderr)
+        raise SystemExit(1)
