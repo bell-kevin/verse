@@ -597,6 +597,11 @@ long mastery passage. President Christofferson is heard from in his own words,
 *Today, I am pleading with all of us to live life on a higher plane*, instead
 of not at all.
 
+**The prophet and the apostles have their whole quota made up that way**, not
+only the first three, by long paragraphs that carry enough teaching to earn it
+(a score of 4.0). President Oaks's two October 2026 talks had ten paragraphs
+under 420 characters, and five of the longer ones bring that to fifteen.
+
 A floor of 1.0 applies before any quota does, and it matters more than it looks:
 a session's opening and closing are talks like any other to the filters above,
 and without a floor their housekeeping — "welcome to general conference", "the
@@ -604,17 +609,38 @@ choir has just sung" — is exactly what a quota reaches down and takes. Better
 that a strong quote comes round twice in six months than that one of those runs
 once.
 
+**The prophet has the most days of anyone, and then the apostles.** The quotas
+decide how much of a talk is quoted; how often it comes round is decided
+separately. In one turn of the calendar everyone's quotes are dealt once, and
+those of the First Presidency and the Twelve twice. The prophet's are dealt as
+many times as it takes to have at least **one day in seven** (three, in October
+2026). The prophet is found by the calling and not by name, at the newest
+conference, so the days follow whoever holds it.
+
+| Two years of the October 2026 calendar | By quotas alone | With rounds |
+| --- | --- | --- |
+| The prophet | 6% of days | 15% |
+| The First Presidency, the prophet included | 14% | 23% |
+| The Twelve | 47% | 56% |
+| Everyone else | 39% | 21% |
+
+The numbers behind it are `ROUNDS` and `PROPHET_EVERY` in
+`tools/build_daily.py`.
+
 The pool is then shuffled and spread by speaker, so the same voice does not turn
 up two days running. Each speaker's quotes are spaced evenly around the
-calendar at their own interval — twelve quotes come round about every two
-weeks, three every seven or eight — and the calendar is a circle, so that holds
-from its last day back round to its first. They used to be dealt round-robin,
+calendar at their own interval, about every week for the prophet, every three
+weeks for most of the Twelve and every fourteen weeks for a talk that gives
+three. The calendar is a circle, so that holds from its last day back round to
+its first. They used to be dealt round-robin,
 which is even only while every speaker still has something left: the April 2026
 pool held thirteen quotes from President Oaks and no more than seven from
 anyone else, so each turn of the calendar ended on him seven days running.
-**The October 2026 conference yields 160 quotes from 37 talks by 36 speakers**,
-so a quote comes round again about every five months. Raise `--conferences` if
-you would rather trade freshness for variety.
+**The October 2026 conference yields 173 quotes from 37 talks by 36 speakers**,
+and one turn of the calendar deals them over 298 days. One of the prophet's
+comes round again about every fourteen weeks, an apostle's about every five
+months, and anyone else's once in the turn. Raise `--conferences` if you would
+rather trade freshness for variety.
 
 ### The same date always gives the same reading
 
@@ -1153,11 +1179,12 @@ verses: what a week's title says about its dates and its chapters, which day of
 the Book of Mormon calendar lands on which verse, which manual and which
 conference a date reaches for, when a new conference is due, which of a
 conference's links are talks, what is read off a page of the Church's site and
-what is made of an answer that is not one, how many quotes a talk gives and how
-they are spaced, how a passage is cited and linked. None of it is hard, and all
-of it is the kind of thing that is right until somebody touches it — the
-ordinary-day index in `bom_for` is one subtraction away from skipping a verse
-every fortnight, and nothing else would notice for a year.
+what is made of an answer that is not one, how many quotes a talk gives, how
+often a speaker comes round and how they are spaced, how a passage is cited and
+linked. None of it is hard, and all of it is the kind of thing that is right
+until somebody touches it — the ordinary-day index in `bom_for` is one
+subtraction away from skipping a verse every fortnight, and nothing else would
+notice for a year.
 
 ## Licensing, and what the licence does not cover
 

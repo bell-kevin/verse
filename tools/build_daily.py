@@ -22,6 +22,7 @@ import gzip
 import html
 import http.client
 import json
+import math
 import os
 import random
 import re
@@ -30,6 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -1914,6 +1916,22 @@ SPEAKER_RANKS = [
 
 QUOTA = {"prophet": 12, "presidency": 9, "twelve": 7, "other": 3}
 
+# How many times a speaker's quotes come round in one turn of the calendar. The
+# quotas above decide how much of a talk is quoted; this decides how often, and
+# it is where the prophet and the apostles are given most of the days. Two
+# rounds against everyone else's one puts one of them on about four days in
+# five, where the quotas alone made it three.
+ROUNDS = {"presidency": 2, "twelve": 2, "other": 1}
+
+# The prophet has the most days of anyone: at least one in seven. Those rounds
+# are worked out from that rather than stated, because how many quotes there are
+# to deal is not ours to say -- October 2026 has fifteen from President Oaks,
+# which three rounds are enough for, and a shorter talk needs more. Up to a
+# point: past eight, a prophet with only a line or two to quote would be the same
+# line every fortnight. See `quote_rounds`.
+PROPHET_EVERY = 7
+PROPHET_ROUNDS_MOST = 8
+
 # The score a paragraph has to reach to be worth a day at all. Every talk that
 # has something to say is meant to get a turn, but the floor comes first: a
 # session's opening and closing are talks like any other to the filters above,
@@ -1937,8 +1955,15 @@ QUOTE_SUBSTANCE_FLOOR = 2.0
 # down to one. A talk short of this is made up to it from its paragraphs of up
 # to LONG_QUOTE characters, which every other rule still judges, and the card
 # sets them a step smaller (see LONG_READING).
+#
+# The prophet and the apostles have the whole of their quota made up this way,
+# not only the minimum, so that more days for them means more of what they said
+# and not the same lines oftener. President Oaks's two October 2026 talks had ten
+# paragraphs under 420 characters and five more over it. Past the minimum a long
+# paragraph has to earn its place, though, with the score of LONG_FLOOR.
 TALK_MINIMUM = 3
 LONG_QUOTE = 600
+LONG_FLOOR = 4.0
 
 # What a paragraph is charged for running past 300 characters; see
 # `quote_score`. One let in at length has had its length conceded already, so
@@ -2346,7 +2371,7 @@ def is_quotable_paragraph(text: str, longest: int = 420) -> bool:
 
 
 def take_quotes(candidates: list[dict], at_length: list[dict],
-                quota: int) -> list[dict]:
+                quota: int, fill: bool = False) -> list[dict]:
     """The quotes one talk gives the calendar.
 
     Only the best of a talk, and how many depends on whose talk it is. Every
@@ -2354,7 +2379,9 @@ def take_quotes(candidates: list[dict], at_length: list[dict],
     from -- no speaker who stood at that pulpit and taught goes unquoted,
     however the scoring happened to fall. A talk whose paragraphs a card holds
     comfortably number fewer than TALK_MINIMUM is made up to it from
-    `at_length`, the ones that pass every rule but their length.
+    `at_length`, the ones that pass every rule but their length. With `fill`,
+    which is how a talk by the prophet or an apostle is asked for, the rest of
+    the quota is made up from them too, by those that reach LONG_FLOOR.
 
     A closing sorts below every other paragraph however it scored, so a talk
     with anything else to offer is never quoted by its last line -- and one
@@ -2364,8 +2391,37 @@ def take_quotes(candidates: list[dict], at_length: list[dict],
         return sorted(quotes, key=lambda q: (q["closing"], -q["score"]))
 
     chosen = best_first(candidates)[:quota]
-    short = min(TALK_MINIMUM, quota) - len(chosen)
-    return chosen + best_first(at_length)[:max(short, 0)]
+    short = max(min(TALK_MINIMUM, quota) - len(chosen), 0)
+    longer = best_first(at_length)
+    chosen += longer[:short]
+    if fill:
+        worth_it = [q for q in longer[short:] if q["score"] >= LONG_FLOOR]
+        chosen += worth_it[:quota - len(chosen)]
+    return chosen
+
+
+def quote_rounds(pool: list[dict]) -> dict[str, int]:
+    """How many times round the calendar deals each speaker's quotes.
+
+    What a speaker holds is what they held at the newest conference in the pool,
+    so the prophet is whoever is President of the Church now. One quoted from an
+    earlier conference is dealt as an apostle is.
+    """
+    newest_first = sorted(pool, key=lambda q: session_key(q["session"]), reverse=True)
+    held: dict[str, str] = {}
+    for quote in newest_first:
+        rank = quote["rank"]
+        if rank == "prophet" and quote["session"] != newest_first[0]["session"]:
+            rank = "presidency"
+        held.setdefault(quote["speaker"], rank)
+    counts = Counter(quote["speaker"] for quote in pool)
+    rounds = {who: ROUNDS[rank] for who, rank in held.items() if rank != "prophet"}
+    rest = sum(counts[who] * times for who, times in rounds.items())
+    for who, rank in held.items():
+        if rank == "prophet":
+            needed = math.ceil(rest / (PROPHET_EVERY - 1) / counts[who])
+            rounds[who] = max(ROUNDS["presidency"], min(needed, PROPHET_ROUNDS_MOST))
+    return rounds
 
 
 def build_quote_pool(count: int = 1) -> list[dict]:
@@ -2440,8 +2496,9 @@ def build_quote_pool(count: int = 1) -> list[dict]:
                     "closing": bool(BENEDICTION.search(text)),
                 })
 
-            for quote in take_quotes(candidates, at_length, QUOTA[rank]):
-                found.append((uri, quote))
+            for quote in take_quotes(candidates, at_length, QUOTA[rank],
+                                     fill=rank != "other"):
+                found.append((uri, {**quote, "rank": rank}))
 
         # Who gave a talk and what they hold decide how it is quoted, so a
         # conference whose talks mostly do not say has not been read right.
@@ -2459,7 +2516,8 @@ def build_quote_pool(count: int = 1) -> list[dict]:
             # The score and the speaker's role decided which paragraphs got
             # here and how many; neither is rendered, and the calendar repeats
             # a quote's object on every day it falls on, so they are dropped
-            # rather than shipped 730 times over.
+            # rather than shipped 730 times over. The rank goes the same way
+            # once `quote_rounds` has read it.
             pool.append({k: v for k, v in quote.items()
                          if k not in ("score", "role", "closing")})
 
@@ -2687,7 +2745,8 @@ def write_months(days: dict[str, dict]) -> tuple[int, int]:
     return len(by_month), removed
 
 
-def spread(pool: list[dict], seed: int, key) -> list[dict]:
+def spread(pool: list[dict], seed: int, key,
+           rounds: dict[str, int] | None = None) -> list[dict]:
     """Order a pool so consecutive days are not from the same place -- the same
     book for the Book of Mormon tier, the same speaker for the conference.
 
@@ -2701,6 +2760,10 @@ def spread(pool: list[dict], seed: int, key) -> list[dict]:
     a speaker with twelve quotes in a pool of a hundred and sixty every
     thirteen or fourteen. No stretch of the calendar is left to one book or one
     kind of speaker.
+
+    A key in `rounds` has its items dealt that many times over before the circle
+    closes, in the same order each time, so an item is as far from its next turn
+    as its key's others can put it.
 
     It used to deal them round-robin, which is only even while every key still
     has something left. Once the small ones ran out, the end of the list was
@@ -2723,7 +2786,8 @@ def spread(pool: list[dict], seed: int, key) -> list[dict]:
     for item in shuffled:
         buckets.setdefault(key(item), []).append(item)
     placed: list[tuple[float, dict]] = []
-    for bucket in buckets.values():
+    for name, bucket in buckets.items():
+        bucket = bucket * (rounds or {}).get(name, 1)
         start = rng.random()
         placed += [((n + start) / len(bucket), item)
                    for n, item in enumerate(bucket)]
@@ -2859,7 +2923,11 @@ def main() -> int:
         return 1
 
     tier = build_bom_tier(bom)
-    quotes = spread(quotes, seed=20260102, key=lambda q: q["speaker"])
+    # Any seed would do. This one kept Christmas Day 2026, the day the rounds came
+    # in, on the quote its readers had already been shown.
+    quotes = spread(quotes, seed=20260267, key=lambda q: q["speaker"],
+                    rounds=quote_rounds(quotes))
+    quotes = [{k: v for k, v in quote.items() if k != "rank"} for quote in quotes]
 
     days: dict[str, dict] = {}
     for offset in range(args.days):
