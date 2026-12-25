@@ -7,8 +7,9 @@ code: what a week's title says about its dates and its chapters, which day of
 the Book of Mormon calendar lands on which verse, which manual and which
 conference a date reaches for, when a new conference is due, which of a
 conference's links are talks, what is read off a page of the Church's site and
-what is made of an answer that is not one, how many quotes a talk gives and how
-they are spaced, how a passage is cited and linked.
+what is made of an answer that is not one, how many quotes a talk gives, how
+often a speaker comes round and how they are spaced, how a passage is cited and
+linked.
 
 None of it is hard, and all of it is the kind of thing that is right until
 somebody touches it. The day index in `bom_for` is the plainest example: the
@@ -471,6 +472,81 @@ def _():
 def _():
     candidates = [_quote("a", 5), _quote("b", 4), _quote("c", 3)]
     return _names(builder.take_quotes(candidates, [_quote("long", 99)], quota=3))
+
+
+@case("a leader's quota is made up from long paragraphs that say enough",
+      ["short", "long best", "long next", "long good", "long fair"])
+def _():
+    # Three to reach the minimum, whatever they score, and after that only the
+    # ones that reach LONG_FLOOR.
+    at_length = [_quote("long fair", 4.0), _quote("long best", 9), _quote("long thin", 3.9),
+                 _quote("long next", 8), _quote("long good", 7)]
+    return _names(builder.take_quotes([_quote("short", 1)], at_length, quota=7, fill=True))
+
+
+@case("a leader with enough short ones stops at the quota", ["a", "b", "c"])
+def _():
+    candidates = [_quote("a", 5), _quote("b", 4), _quote("c", 3)]
+    return _names(builder.take_quotes(candidates, [_quote("long", 99)], quota=3, fill=True))
+
+
+# ---------- how often a speaker comes round ----------
+
+def _pool(speakers, session="October 2026"):
+    """A pool from {name: (rank, how many quotes)}."""
+    return [{"speaker": who, "rank": rank, "session": session, "text": f"{who} {n}"}
+            for who, (rank, count) in speakers.items() for n in range(count)]
+
+
+def _conference(prophet):
+    return ({"prophet": ("prophet", prophet), "first": ("presidency", 9),
+             "second": ("presidency", 3)}
+            | {f"apostle{n}": ("twelve", 7) for n in range(12)}
+            | {f"seventy{n}": ("other", 3) for n in range(21)})
+
+
+@case("the prophet has the most days of anyone, whether the talk was short or long", (True, True))
+def _():
+    most, one_in_seven = True, True
+    for given in range(3, 25):
+        pool = _pool(_conference(given))
+        dealt = builder.Counter(q["speaker"] for q in builder.spread(
+            pool, seed=1, key=lambda q: q["speaker"], rounds=builder.quote_rounds(pool)))
+        most &= dealt["prophet"] > max(n for who, n in dealt.items() if who != "prophet")
+        if given >= 6:  # fewer than that and PROPHET_ROUNDS_MOST keeps it under
+            one_in_seven &= dealt["prophet"] * builder.PROPHET_EVERY >= sum(dealt.values())
+    return most, one_in_seven
+
+
+@case("an apostle comes round twice for everyone else's once", (2, 2, 1))
+def _():
+    rounds = builder.quote_rounds(_pool(_conference(15)))
+    return rounds["first"], rounds["apostle0"], rounds["seventy0"]
+
+
+@case("the prophet is whoever holds the calling now", (True, 2))
+def _():
+    pool = _pool({"before": ("prophet", 5), "now": ("presidency", 5)}, "April 2025")
+    pool += _pool({"now": ("prophet", 5)} | {f"a{n}": ("twelve", 7) for n in range(12)})
+    rounds = builder.quote_rounds(pool)
+    return rounds["now"] > 2, rounds["before"]
+
+
+@case("dealt in rounds, nobody has two days running and no quote is soon repeated",
+      (True, True))
+def _():
+    apart, rested = True, True
+    pool = _pool(_conference(15))
+    for seed in range(30):
+        out = builder.spread(pool, seed=seed, key=lambda q: q["speaker"],
+                             rounds=builder.quote_rounds(pool))
+        apart &= all(a["speaker"] != b["speaker"] for a, b in zip(out, out[1:] + out[:1]))
+        last: dict[str, int] = {}
+        for day, quote in enumerate(out + out):
+            if quote["text"] in last:
+                rested &= day - last[quote["text"]] >= 60
+            last[quote["text"]] = day
+    return apart, rested
 
 
 @case("a share block is the reading, the credit, the link", "text\n\nAlma 32:21\n\nhttps://x")
