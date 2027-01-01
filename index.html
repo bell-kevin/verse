@@ -49,7 +49,7 @@ try {
 } catch (e) { /* storage blocked -- follow the system setting, as before */ }
 </script>
 </head>
-<body data-built-for="2026-12-31">
+<body data-built-for="2026-12-31" data-kept-from="2026-12-01">
 
 <div class="toolbar">
   <button type="button" id="theme-toggle" class="theme-toggle" hidden>Theme: <span id="theme-mode" aria-live="polite">Auto</span></button>
@@ -59,6 +59,13 @@ try {
   <p class="eyebrow">No app. No account. No sign-in.</p>
   <h1>Verse &amp; Quote of the Day</h1>
   <p class="today"><time id="today-date" datetime="2026-12-31">Thursday, December 31, 2026</time></p>
+  <div class="days" role="group" aria-label="Look back" hidden>
+    <button type="button" class="days__step" data-go="back"><span aria-hidden="true">&lsaquo;</span> Previous day</button>
+    <button type="button" class="days__step" data-go="next">Next day <span aria-hidden="true">&rsaquo;</span></button>
+    <p class="days__note" hidden></p>
+    <button type="button" class="days__today" data-go="today" hidden>Back to today</button>
+  </div>
+  <p class="unseen" id="day-status" role="status"></p>
 </header>
 
 <main id="cards">
@@ -81,7 +88,7 @@ https://www.churchofjesuschrist.org/study/scriptures/bofm/jacob/3?lang=eng&amp;i
 
   <section class="card" id="card-cfm">
     <h2 class="card__label">Come, Follow Me <span>Verse of the Day</span></h2>
-    <p class="week">This week: <a id="cfm-week-link" href="https://www.churchofjesuschrist.org/study/manual/come-follow-me-for-home-and-church-new-testament-2027/01?lang=eng" target="_blank" rel="noopener noreferrer"><span id="cfm-week">“Be It unto Me According to Thy Word”: Matthew 1; Luke 1</span></a></p>
+    <p class="week"><span id="cfm-when">This week:</span> <a id="cfm-week-link" href="https://www.churchofjesuschrist.org/study/manual/come-follow-me-for-home-and-church-new-testament-2027/01?lang=eng" target="_blank" rel="noopener noreferrer"><span id="cfm-week">“Be It unto Me According to Thy Word”: Matthew 1; Luke 1</span></a></p>
     <blockquote class="scripture" id="cfm-text">We believe in the same organization that existed in the Primitive Church, namely, apostles, prophets, pastors, teachers, evangelists, and so forth.</blockquote>
     <p class="ref"><a id="cfm-link" href="https://www.churchofjesuschrist.org/study/scriptures/pgp/a-of-f/1?lang=eng&amp;id=p6#p5" target="_blank" rel="noopener noreferrer"><cite id="cfm-ref">Articles of Faith 1:6</cite></a></p>
     <button type="button" class="share" id="share-cfm" hidden>Share</button>
@@ -121,6 +128,13 @@ https://www.churchofjesuschrist.org/study/general-conference/2026/10/47kyungu?la
     <h2>Couldn't load today's readings</h2>
     <p id="error-detail"></p>
   </section>
+
+  <div class="days" role="group" aria-label="Look back" hidden>
+    <button type="button" class="days__step" data-go="back"><span aria-hidden="true">&lsaquo;</span> Previous day</button>
+    <button type="button" class="days__step" data-go="next">Next day <span aria-hidden="true">&rsaquo;</span></button>
+    <p class="days__note" hidden></p>
+    <button type="button" class="days__today" data-go="today" hidden>Back to today</button>
+  </div>
 </main>
 
 <footer class="colophon">

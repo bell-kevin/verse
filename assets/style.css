@@ -121,6 +121,80 @@ body {
   font-size: .95rem;
 }
 
+/* An earlier day's date, set apart so that it is not taken for today's. */
+.looking-back .today { color: var(--accent-ink); font-weight: 600; }
+
+/* ---------- looking back ---------- */
+
+/* Hidden in the markup and revealed by the script, like the theme toggle and
+   for the same reason. It stands under the date and again after the cards. */
+.days {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: .65rem;
+}
+
+.masthead .days { margin-top: 1.15rem; }
+
+.days[hidden], .days [hidden] { display: none; }
+
+.days__step, .days__today {
+  font: inherit;
+  font-size: .85rem;
+  min-height: 2.75rem;
+  padding: .4rem 1.15rem;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.days__step:hover { border-color: var(--ink-faint); }
+
+/* Nothing further that way: today, or the first day kept. It stays where it is
+   so that its neighbour never moves from under a finger. */
+.days__step[aria-disabled="true"] {
+  color: var(--ink-faint);
+  background: none;
+  border-color: var(--rule);
+  opacity: .75;
+  cursor: default;
+}
+
+/* A line of its own between the two kinds of button. */
+.days__note {
+  flex-basis: 100%;
+  margin: .2rem 0 0;
+  text-align: center;
+  font-size: .9rem;
+  color: var(--ink-soft);
+}
+
+/* The way back to today is the same pill as Share, being the one thing here
+   that a reader who has turned back is sure to want. */
+.days__today {
+  font-weight: 600;
+  color: var(--paper);
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.days__today:hover { background: var(--accent-ink); }
+
+/* Said aloud by a screen reader when the day changes, and never seen. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---------- cards ---------- */
 
 #cards {
@@ -154,6 +228,9 @@ body {
   font-weight: 500;
   color: var(--ink-faint);
 }
+
+/* On an earlier day this line carries the date, so it is set to be read. */
+.looking-back .card__label span { color: var(--ink-soft); }
 
 .week {
   margin: -.4rem 0 1.15rem;
@@ -358,5 +435,5 @@ a:focus-visible, :focus-visible {
 @media print {
   body { background: #fff; color: #000; padding: 0; }
   .card { border: none; box-shadow: none; page-break-inside: avoid; }
-  .eyebrow, .colophon, .toolbar, .share, .share-fallback { display: none; }
+  .eyebrow, .colophon, .toolbar, .days, .share, .share-fallback { display: none; }
 }
