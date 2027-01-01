@@ -4,14 +4,16 @@
 
    Enhancement only. Today's readings are already in the HTML, baked in when
    the page was built, so the site is complete and correct with scripts
-   switched off. This file does three things:
+   switched off. This file does four things:
 
      1. offers a theme toggle, for a reader who wants the other theme rather
         than the one their system asks for;
      2. hands a card to the reader's own share sheet, or to their clipboard;
      3. swaps in the right day from the prebuilt calendar for a reader whose
         own date has moved past the date the page was built for -- someone
-        ahead of the build timezone, or looking at a copy served from cache.
+        ahead of the build timezone, or looking at a copy served from cache;
+     4. turns the page back to an earlier day, as far as the calendar still
+        keeps them, and forward again to today.
 
    No network calls to anyone else; nothing is tracked or sent. The only thing
    stored is the theme choice, in this browser, and only once one is made. */
@@ -193,11 +195,20 @@
     });
   });
 
-  /* ---------- the day ---------- */
+  /* ---------- the day ----------
+
+     The page changes day in two ways: once by itself, for a reader whose today
+     it was not built for, and then whenever the reader asks, back through the
+     days the calendar still keeps and forward again as far as their own today.
+     The calendar also holds two years of days to come, and those are not on
+     offer: each is a verse for its own morning. */
 
   var builtFor = document.body.getAttribute("data-built-for");
+  if (!builtFor) return;
+  var keptFrom = document.body.getAttribute("data-kept-from") || builtFor;
 
-  /* Today in the reader's own timezone. */
+  /* Today in the reader's own timezone. Asked for each time rather than once,
+     because a tab can be left open past midnight. */
   function localToday() {
     var now = new Date();
     return [
@@ -207,11 +218,19 @@
     ].join("-");
   }
 
-  var today = localToday();
+  /* Whole days, counted in UTC, where every one of them is 24 hours long. */
+  var DAY = 86400000;
 
-  // The common case: the page was built for the reader's today, so the markup
-  // already says the right thing and there is nothing to fetch.
-  if (!builtFor || builtFor === today) return;
+  function dayAfter(iso, days) {
+    return new Date(Date.parse(iso + "T00:00:00Z") + days * DAY)
+      .toISOString().slice(0, 10);
+  }
+
+  function daysFrom(iso, later) {
+    return Math.round(
+      (Date.parse(later + "T00:00:00Z") - Date.parse(iso + "T00:00:00Z")) / DAY
+    );
+  }
 
   function setText(id, value) {
     var el = document.getElementById(id);
@@ -246,15 +265,20 @@
 
   /* The speaker's photo lives in this repository, so this is a local swap --
      still no request to anyone else. A talk without one hides the figure
-     rather than showing a broken image. */
+     rather than showing a broken image, and so does a photo that never comes.
+
+     The old photo is taken down before the new one is asked for. Left to
+     itself the browser keeps showing it until the new one arrives, which on a
+     slow connection is one speaker's face beside another speaker's name. */
   function setPhoto(quote) {
     var img = document.getElementById("quote-photo");
     if (!img) return;
+    img.removeAttribute("src");
     if (quote.image) {
       img.src = quote.image;
       img.alt = quote.speaker + " speaking at general conference";
+      img.onerror = function () { setHidden("quote-portrait", true); };
     } else {
-      img.removeAttribute("src");
       img.alt = "";
     }
     setHidden("quote-portrait", !quote.image);
@@ -277,19 +301,33 @@
     return data.days[keys[((offset % keys.length) + keys.length) % keys.length]];
   }
 
+  function inWords(iso, format) {
+    var parts = iso.split("-");
+    try {
+      return new Date(+parts[0], +parts[1] - 1, +parts[2])
+        .toLocaleDateString(undefined, format);
+    } catch (e) {
+      return iso;
+    }
+  }
+
+  function longDate(iso) {
+    return inWords(iso, {
+      weekday: "long", year: "numeric", month: "long", day: "numeric"
+    });
+  }
+
+  /* Kept in one piece, so a narrow screen never leaves the number alone on a
+     line of its own. */
+  function shortDate(iso) {
+    return inWords(iso, { month: "long", day: "numeric" }).replace(/ /g, "\u00a0");
+  }
+
   function renderDate(iso) {
     var el = document.getElementById("today-date");
     if (!el) return;
     el.setAttribute("datetime", iso);
-    var parts = iso.split("-");
-    try {
-      el.textContent = new Date(+parts[0], +parts[1] - 1, +parts[2])
-        .toLocaleDateString(undefined, {
-          weekday: "long", year: "numeric", month: "long", day: "numeric"
-        });
-    } catch (e) {
-      el.textContent = iso;
-    }
+    el.textContent = longDate(iso);
   }
 
   function render(entry) {
@@ -322,42 +360,238 @@
     }
   }
 
-  function load(url) {
-    return fetch(url, { cache: "no-cache" }).then(function (response) {
+  /* The readings in the markup, in the shape the calendar has them in, so that
+     coming back to the day the page was built for asks for nothing and works
+     with no connection at all. */
+  function readPage() {
+    function href(id) {
+      var el = document.getElementById(id);
+      return el ? el.getAttribute("href") : "";
+    }
+    var photo = document.getElementById("quote-photo");
+    var cfm = document.getElementById("card-cfm");
+    return {
+      bom: { text: textOf("bom-text"), reference: textOf("bom-ref"), url: href("bom-link") },
+      cfm: cfm && !cfm.hidden ? {
+        text: textOf("cfm-text"), reference: textOf("cfm-ref"), url: href("cfm-link"),
+        week: textOf("cfm-week"), weekUrl: href("cfm-week-link")
+      } : null,
+      quote: {
+        text: textOf("quote-text"), speaker: textOf("quote-speaker"),
+        talk: textOf("quote-talk"), session: textOf("quote-session"),
+        url: href("quote-link"), image: photo ? photo.getAttribute("src") : ""
+      }
+    };
+  }
+
+  /* A request that neither arrives nor fails would leave the page waiting on it
+     for minutes, so it is given `patience` milliseconds and then counts as
+     failed. */
+  function load(url, patience) {
+    var answer = fetch(url, { cache: "no-cache" }).then(function (response) {
       if (!response.ok) throw new Error("HTTP " + response.status);
       return response.json();
     });
+    return Promise.race([answer, new Promise(function (resolve, reject) {
+      window.setTimeout(reject, patience, new Error("too slow"));
+    })]);
   }
 
   /* The calendar is published twice: whole, and sliced by month under
-     data/months/. One day is all that is wanted here, and it is nearly always
-     in this month, so the month is asked for first -- a tenth of the size --
-     and the whole calendar only when the month cannot answer: a day past the
-     end of what was built, which the cycling above handles, or a month file
-     that never arrived. */
-  function fromCalendar() {
-    return load("data/daily.json").then(function (data) {
-      return entryFor(data, today);
+     data/months/. One day at a time is all that is wanted here, so it is the
+     month that is asked for -- a tenth of the size, and the days before this
+     one are nearly always in it too, so looking back a second day asks for
+     nothing. One that failed is forgotten, so that asking again asks again. */
+  var months = {};
+
+  function month(name) {
+    if (!months[name]) {
+      months[name] = load("data/months/" + name + ".json", 20000);
+      months[name].catch(function () { delete months[name]; });
+    }
+    return months[name];
+  }
+
+  var known = {};
+  known[builtFor] = readPage();
+
+  /* The readings for a day. Today has to be answered with something, so when
+     the month cannot answer for it -- a day past the end of what was built,
+     which the cycling above handles, or a month file that never arrived -- the
+     whole calendar is asked. An earlier day is either kept or it is not. */
+  function find(iso) {
+    if (known[iso]) return Promise.resolve(known[iso]);
+
+    var entry = month(iso.slice(0, 7)).then(function (data) {
+      return (data.days && data.days[iso]) || null;
+    });
+    if (iso === localToday()) {
+      var fromCalendar = function () {
+        return load("data/daily.json", 60000).then(function (data) {
+          return entryFor(data, iso);
+        });
+      };
+      entry = entry.then(function (found) { return found || fromCalendar(); },
+                         fromCalendar);
+    }
+    return entry.then(function (found) {
+      if (!found) throw new Error("no readings for " + iso);
+      known[iso] = found;
+      return found;
     });
   }
 
-  load("data/months/" + today.slice(0, 7) + ".json")
-    .then(function (month) {
-      return (month.days && month.days[today]) || fromCalendar();
-    }, fromCalendar)
-    .then(function (entry) {
-      if (!entry) return;
-      render(entry);
-      renderDate(today);
-    })
-    .catch(function () {
-      /* Leave the baked-in readings in place -- they are real readings, and
-         the date shown alongside them is the date they belong to, so the page
-         stays truthful even when this fails. */
-      setText("error-detail",
-              "These are the readings for " + builtFor +
-              ". Today's could not be loaded, so the page is showing the day " +
-              "it was last built for.");
-      setHidden("card-error", false);
+  /* ---------- looking back ----------
+
+     The same buttons stand under the date and after the last card. What they
+     offer goes by the day asked for, so pressing twice goes back two days even
+     while the first is still loading; what they say goes by the day on the
+     page. */
+
+  var wanted = builtFor;
+  var shown = builtFor;
+
+  function all(selector) {
+    return Array.prototype.slice.call(document.querySelectorAll(selector));
+  }
+
+  var lookBacks = all(".days").map(function (el) {
+    return {
+      el: el,
+      back: el.querySelector('[data-go="back"]'),
+      next: el.querySelector('[data-go="next"]'),
+      today: el.querySelector('[data-go="today"]'),
+      note: el.querySelector(".days__note")
+    };
+  });
+
+  var labels = all(".card__label span").map(function (el) {
+    return { el: el, own: el.textContent };
+  });
+
+  /* Marked with aria-disabled and not disabled, so a button that has just been
+     pressed for the last time keeps the keyboard's focus. */
+  function paintButtons() {
+    var today = localToday();
+    lookBacks.forEach(function (at) {
+      at.back.setAttribute("aria-disabled", String(wanted <= keptFrom));
+      at.next.setAttribute("aria-disabled", String(wanted >= today));
+      if (wanted === today && document.activeElement === at.today) {
+        at.back.focus({ preventScroll: true });
+      }
+      at.today.hidden = wanted === today;
     });
+  }
+
+  function say(message) {
+    lookBacks.forEach(function (at) {
+      at.note.textContent = message;
+      at.note.hidden = !message;
+    });
+  }
+
+  /* Everything on the page that says which day it shows, apart from the date
+     itself. The date is at the top and the quote is two screens down on a
+     phone, so on an earlier day every card carries it as well. */
+  function paintDay() {
+    var today = localToday();
+    var ago = daysFrom(shown, today);
+
+    document.body.classList.toggle("looking-back", ago > 0);
+    labels.forEach(function (label) {
+      label.el.textContent = ago > 0 ? label.own + ", " + shortDate(shown) : label.own;
+    });
+
+    // Yesterday is usually in the week being studied now, and then "This week"
+    // is still the word for it.
+    var week = (known[shown] && known[shown].cfm || {}).week;
+    var now = (known[today] && known[today].cfm || {}).week;
+    setText("cfm-when", ago > 0 && week !== now ? "That week:" : "This week:");
+
+    say(ago <= 0 ? "" :
+        (ago === 1 ? "Looking back to yesterday, " : "Looking back " + ago + " days, to ") +
+        shortDate(shown) + "." +
+        (shown <= keptFrom ? " This is the earliest day kept here." : ""));
+  }
+
+  /* Turn the page to a day. `at` is the set of buttons it was asked from, if a
+     reader asked, and it keeps its place on the screen while the cards above it
+     change length -- so a reader at the foot of the page can press again
+     without going looking for the button, with the quote still above it. */
+  function go(iso, at) {
+    var status = document.getElementById("day-status");
+    wanted = iso;
+    paintButtons();
+
+    var waiting = at && window.setTimeout(function () {
+      if (wanted !== iso || shown === iso) return;
+      say("Getting " + shortDate(iso) + "\u2026");
+      if (status) status.textContent = at.note.textContent;
+    }, 300);
+
+    return find(iso).then(function (entry) {
+      if (wanted !== iso) return;
+      var before = at ? at.back.getBoundingClientRect().top : 0;
+      shown = iso;
+      render(entry);
+      renderDate(iso);
+      paintDay();
+      setHidden("card-error", true);
+      if (!at) return;
+      window.scrollBy(0, at.back.getBoundingClientRect().top - before);
+      if (status) {
+        status.textContent = at.note.textContent ||
+          "Today's readings, " + longDate(iso) + ".";
+      }
+    }).catch(function (error) {
+      if (wanted !== iso) return;
+      wanted = shown;
+      paintButtons();
+      paintDay();
+      if (!at) throw error;
+      say(shortDate(iso) + " couldn't be loaded. Check your connection and try again.");
+      if (status) status.textContent = at.note.textContent;
+    }).then(function () {
+      window.clearTimeout(waiting);
+    });
+  }
+
+  lookBacks.forEach(function (at) {
+    at.el.addEventListener("click", function (event) {
+      var button = event.target.closest("button");
+      if (!button) return;
+      var today = localToday();
+      var to = button === at.today ? today
+             : dayAfter(wanted, button === at.back ? -1 : 1);
+      if (to < keptFrom || to > today) return;
+      go(to, at);
+    });
+    at.el.hidden = false;
+  });
+
+  /* A tab left open overnight is looking back by the time it is opened again,
+     so it says so and offers today. */
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) return;
+    paintButtons();
+    paintDay();
+  });
+
+  // The common case: the page was built for the reader's today, so the markup
+  // already says the right thing and there is nothing to fetch.
+  if (builtFor === localToday()) {
+    paintButtons();
+    return;
+  }
+
+  go(localToday()).catch(function () {
+    /* Leave the baked-in readings in place -- they are real readings, and
+       the date shown alongside them is the date they belong to, so the page
+       stays truthful even when this fails. */
+    setText("error-detail",
+            "These are the readings for " + builtFor +
+            ". Today's could not be loaded, so the page is showing the day " +
+            "it was last built for.");
+    setHidden("card-error", false);
+  });
 })();

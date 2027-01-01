@@ -647,6 +647,25 @@ def _():
                                {"2026-12-25": _day("April 2026", cfm=False)})
 
 
+# ---------- the days already gone by ----------
+
+@case("a build leaves the days gone by as they were shown, and no others",
+      (2, ["October 2026", "October 2026", "April 2027", "April 2027"]))
+def _():
+    dates = ["2027-04-06", "2027-04-07", "2027-04-08", "2027-04-09"]
+    days = {d: _day("April 2027") for d in dates}
+    kept = builder.keep_past({d: _day("October 2026") for d in dates}, days,
+                             dt.date(2027, 4, 8))
+    return kept, [days[d]["quote"]["session"] for d in dates]
+
+
+@case("a day the calendar has dropped is not brought back", (0, ["2027-04-07"]))
+def _():
+    days = {"2027-04-07": _day("April 2027")}
+    return (builder.keep_past({"2027-03-01": _day("October 2026")}, days,
+                              dt.date(2027, 4, 8)), sorted(days))
+
+
 def run() -> int:
     failures = []
     for label, fn, want in CASES:

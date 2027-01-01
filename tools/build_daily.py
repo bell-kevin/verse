@@ -1863,6 +1863,22 @@ def fetch_portrait(item: tuple[str, dict | None]) -> tuple[str, str]:
     return uri, rel
 
 
+def keep_past(had: dict[str, dict], days: dict[str, dict], today: dt.date) -> int:
+    """Leave the days already gone by as they were, and say how many.
+
+    The page can be turned back to them, and what a reader wants there is what
+    it showed. A build deals the quotes of every day it covers from the newest
+    conference, the past ones included, so without this each April and October
+    would put talks on days before they were given, and a change to the weights
+    would move a quote somebody is looking back for. Today is not past: it
+    takes a new conference as soon as there is one.
+    """
+    past = [d for d in days if d < today.isoformat() and d in had]
+    for d in past:
+        days[d] = had[d]
+    return len(past)
+
+
 def fetch_portraits(talks: dict[str, dict | None], workers: int = 6) -> dict[str, str]:
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return dict(pool.map(fetch_portrait, talks.items()))
@@ -2669,7 +2685,7 @@ def render_cards(entry: dict) -> str:
 
   <section class="card" id="card-cfm"{cfm_hidden}>
     <h2 class="card__label">Come, Follow Me <span>Verse of the Day</span></h2>
-    <p class="week">This week: <a id="cfm-week-link" href="{esc(cfm.get('weekUrl', '#'))}" target="_blank" rel="noopener noreferrer"><span id="cfm-week">{esc(cfm.get('week', ''))}</span></a></p>
+    <p class="week"><span id="cfm-when">This week:</span> <a id="cfm-week-link" href="{esc(cfm.get('weekUrl', '#'))}" target="_blank" rel="noopener noreferrer"><span id="cfm-week">{esc(cfm.get('week', ''))}</span></a></p>
     <blockquote class="{scripture_class(cfm.get('text', ''))}" id="cfm-text">{esc(cfm.get('text', ''))}</blockquote>
     <p class="ref"><a id="cfm-link" href="{esc(cfm.get('url', '#'))}" target="_blank" rel="noopener noreferrer"><cite id="cfm-ref">{esc(cfm.get('reference', ''))}</cite></a></p>
     <button type="button" class="share" id="share-cfm" hidden>Share</button>
@@ -2691,6 +2707,19 @@ def render_cards(entry: dict) -> str:
 """
 
 
+# The buttons that turn the page back to an earlier day. They stand under the
+# date and again after the last card, where a reader who has just finished the
+# quote is, so they are written once here. Hidden in the markup and revealed by
+# the script, which is what fetches an earlier day: see assets/app.js.
+LOOK_BACK = """\
+  <div class="days" role="group" aria-label="Look back" hidden>
+    <button type="button" class="days__step" data-go="back"><span aria-hidden="true">&lsaquo;</span> Previous day</button>
+    <button type="button" class="days__step" data-go="next">Next day <span aria-hidden="true">&rsaquo;</span></button>
+    <p class="days__note" hidden></p>
+    <button type="button" class="days__today" data-go="today" hidden>Back to today</button>
+  </div>"""
+
+
 def render_site(payload: dict, timezone: str, date: dt.date | None = None) -> dt.date:
     """Write index.html with the current day's readings already in place."""
     date = date or today_in(timezone)
@@ -2706,6 +2735,9 @@ def render_site(payload: dict, timezone: str, date: dt.date | None = None) -> dt
     page = TEMPLATE.read_text(encoding="utf-8")
     for token, value in (("{{DATE_ISO}}", date.isoformat()),
                          ("{{DATE_HUMAN}}", human_date(date)),
+                         # How far back the script may offer to go.
+                         ("{{FIRST_ISO}}", min(payload["days"])),
+                         ("{{LOOK_BACK}}", LOOK_BACK),
                          ("{{CARDS}}", render_cards(entry)),
                          ("{{GENERATED}}", payload["generated"][:10])):
         page = page.replace(token, value)
@@ -2958,11 +2990,14 @@ def main() -> int:
     # A pinned manual is a test, and leaves the other years out on purpose.
     if OUT.exists() and not args.manual:
         with open(OUT, encoding="utf-8") as fh:
-            lost = lost_ground(json.load(fh)["days"], days)
+            had = json.load(fh)["days"]
+        lost = lost_ground(had, days)
         if lost:
             print(f"error: this build would lose {' and '.join(lost)}; keeping the "
                   f"calendar already in {OUT.relative_to(ROOT)}", file=sys.stderr)
             return 1
+        # After the check above, which has to see the build as it came out.
+        keep_past(had, days, as_of or today_in(args.timezone))
 
     dropped = prune_portraits(days)
 

@@ -17,6 +17,7 @@ No app, no account, no sign-in. Open the page and read it.
 [How it keeps itself current](#how-it-keeps-itself-current) ·
 [Light and dark](#light-and-dark) · [Where a link lands](#where-a-link-lands) ·
 [Sharing a card](#sharing-a-card) ·
+[Looking back](#looking-back) ·
 [It works with JavaScript switched off](#it-works-with-javascript-switched-off) ·
 [Running it yourself](#running-it-yourself) ·
 [Licensing](#licensing-and-what-the-licence-does-not-cover)
@@ -61,7 +62,7 @@ should not have to sign in to get it either.
 | `tools/og-card.html` | The link-preview card. `assets/og.png` is a 1200×630 screenshot of it. |
 | `data/daily.json` | The prebuilt calendar — two years of daily picks, about 1 MB. |
 | `data/months/` | The same calendar, one file per month, so the script can fetch a tenth of it. |
-| `assets/app.js` | The enhancement script: theme, share, and correcting the day. |
+| `assets/app.js` | The enhancement script: theme, share, correcting the day, and looking back. |
 | `assets/style.css` | The styling. |
 | `assets/speakers/` | Speaker photos, downloaded at build time and committed. |
 | `.github/workflows/deploy.yml` | The scheduled builds and the Pages deployment. |
@@ -659,7 +660,8 @@ Scripture does not change, so the Book of Mormon calendar is stable for good,
 with one exception made on purpose: spacing the tier out by book, in October
 2026, moved every day's verse once. The conference pool is stable until a new
 conference replaces it — which is the point of it, and the one place a date's
-quote is expected to move.
+quote is expected to move, for the days still to come. A day already gone by
+keeps what it showed (see [Looking back](#looking-back)).
 
 ## How it keeps itself current
 
@@ -955,6 +957,30 @@ to load, the block simply stays where it is.
 
 [sms-ref]: https://developer.apple.com/library/archive/featuredarticles/iPhoneURLScheme_Reference/SMSLinks/SMSLinks.html
 
+## Looking back
+
+**Previous day** under the date turns the page back a day at a time, as far as
+the calendar still keeps them: about a month. **Next day** comes forward again,
+as far as today and no further, and **Back to today** does it in one. The same
+buttons stand below the last card, where they keep their place on the screen as
+the page turns, so a run of quotes can be read without scrolling in between.
+
+An earlier day says so: the date changes colour, a line under the buttons says
+how far back it is, each card carries its date, and *This week* becomes *That
+week* once the week is not the one being studied now. **Share** shares the day
+on the screen.
+
+What comes back is what was shown. A build chooses the quote for every day it
+covers from the newest conference, and used to do that to the days already gone
+by as well, so after a conference, or after a change to the weights, the
+calendar held quotes for those days that nobody had seen on them. `keep_past` in
+`tools/build_daily.py` now leaves a day alone once it is over.
+
+An earlier day is fetched when it is asked for, a month at a time, from the same
+files under `data/months/` that correct the day (below). If that fails the page
+stays on the day it was showing and says so. Like the theme button, these are
+hidden in the markup and revealed by the script.
+
 ## It works with JavaScript switched off
 
 `index.html` is generated from `tools/template.html` with the day's readings
@@ -962,16 +988,16 @@ to load, the block simply stays where it is.
 runs. With scripts disabled you get the full page — all three cards, every link,
 and a way to share each of them (above).
 
-The script is enhancement only. Apart from the theme button and swapping the
-share block for a share sheet, it does nothing at all unless the reader's own
-date has moved past the date the page was built for — someone ahead of the build
-timezone, or looking at a copy served from cache. In that one case it swaps in
-the right day from the calendar: the month's slice of it under `data/months/`,
-about 40 KB, or the whole of `data/daily.json` only when the month cannot
-answer — a day past the end of what was built. If that fetch fails, the baked-in readings
-stay put, the date shown next to them is the date they belong to, and a short
-notice says which day the page is showing — so the page never claims a reading
-is today's when it isn't.
+The script is enhancement only. Apart from the theme button, the buttons that
+look back and swapping the share block for a share sheet, it does nothing at all
+unless the reader's own date has moved past the date the page was built for —
+someone ahead of the build timezone, or looking at a copy served from cache. In
+that one case it swaps in the right day from the calendar: the month's slice of
+it under `data/months/`, about 40 KB, or the whole of `data/daily.json` only
+when the month cannot answer — a day past the end of what was built. If that
+fetch fails, the baked-in readings stay put, the date shown next to them is the
+date they belong to, and a short notice says which day the page is showing — so
+the page never claims a reading is today's when it isn't.
 
 The page moves on to the new day at **two minutes past midnight in
 `America/Denver`**, the timezone it is built for, so it is current long before

@@ -49,7 +49,7 @@ try {
 } catch (e) { /* storage blocked -- follow the system setting, as before */ }
 </script>
 </head>
-<body data-built-for="{{DATE_ISO}}">
+<body data-built-for="{{DATE_ISO}}" data-kept-from="{{FIRST_ISO}}">
 
 <div class="toolbar">
   <button type="button" id="theme-toggle" class="theme-toggle" hidden>Theme: <span id="theme-mode" aria-live="polite">Auto</span></button>
@@ -59,6 +59,8 @@ try {
   <p class="eyebrow">No app. No account. No sign-in.</p>
   <h1>Verse &amp; Quote of the Day</h1>
   <p class="today"><time id="today-date" datetime="{{DATE_ISO}}">{{DATE_HUMAN}}</time></p>
+{{LOOK_BACK}}
+  <p class="unseen" id="day-status" role="status"></p>
 </header>
 
 <main id="cards">
@@ -67,6 +69,8 @@ try {
     <h2>Couldn't load today's readings</h2>
     <p id="error-detail"></p>
   </section>
+
+{{LOOK_BACK}}
 </main>
 
 <footer class="colophon">
